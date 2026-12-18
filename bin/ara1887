@@ -1,0 +1,8 @@
+#!/bin/sh
+# ARA 1887 Language Phrase Travel Cards — launcher; cargo, zero external crates.
+set -eu
+RAIZ=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+BIN="$RAIZ/target/release/ara1887"
+if [ -x "$BIN" ]; then exec "$BIN" "$@"; fi
+cd "$RAIZ"
+exec cargo run --release --quiet -- "$@"
