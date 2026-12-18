@@ -1,0 +1,73 @@
+//! web.rs — local-only HTTP server on 127.0.0.1:18870 (std only).
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+
+use crate::nucleo::{analyze_input, deck_json, demo_deck};
+
+pub const DICIONARIOS_JSON: &str = "{\"en\": {\"badge\": \"Phrase deck · local only\", \"title\": \"Language Phrase Travel Cards\", \"subtitle\": \"Essential phrases in English, Portuguese and Spanish. Tap a card to flip it.\", \"loading\": \"Shuffling the demo deck…\", \"notesTitle\": \"Study plan\", \"formTitle\": \"Build your deck\", \"formHint\": \"Pick a category and list phrase ids you already know (comma separated).\", \"analyzeBtn\": \"Build deck\", \"reload\": \"Reload demo\", \"result\": \"Result (JSON)\", \"error\": \"Could not build the deck. Check the values and try again.\", \"limits\": \"Honest limits: phrasebook level, pronunciation is approximate and regional usage varies. For medical or legal situations use a qualified interpreter.\", \"footer\": \"ARA 1887 · runs only on 127.0.0.1:18870 · no account, no telemetry, no external network.\", \"m_cards\": \"Cards in deck\", \"m_known\": \"Already known\", \"m_mastery\": \"Mastery\", \"m_next\": \"Study next\", \"knownWord\": \"known\", \"tapWord\": \"tap to flip\", \"note_study\": \"Study the unknown cards first: {v} to go in this deck.\", \"note_emergency\": \"Memorize the emergency cards before departure, whatever your level.\", \"f_category\": \"Category\", \"f_known\": \"Known phrase ids\"}, \"pt\": {\"badge\": \"Baralho de frases · só local\", \"title\": \"Cartões de Frases de Viagem\", \"subtitle\": \"Frases essenciais em inglês, português e espanhol. Toque num cartão para virar.\", \"loading\": \"Embaralhando o baralho de demonstração…\", \"notesTitle\": \"Plano de estudo\", \"formTitle\": \"Monte seu baralho\", \"formHint\": \"Escolha uma categoria e liste os ids de frases que já sabe (separados por vírgula).\", \"analyzeBtn\": \"Montar baralho\", \"reload\": \"Recarregar demo\", \"result\": \"Resultado (JSON)\", \"error\": \"Não foi possível montar o baralho. Confira os valores e tente de novo.\", \"limits\": \"Limites honestos: nível de guia de frases, pronúncia aproximada e uso regional varia. Para situações médicas ou jurídicas use intérprete qualificado.\", \"footer\": \"ARA 1887 · roda só em 127.0.0.1:18870 · sem conta, sem telemetria, sem rede externa.\", \"m_cards\": \"Cartões no baralho\", \"m_known\": \"Já sabe\", \"m_mastery\": \"Domínio\", \"m_next\": \"Estudar agora\", \"knownWord\": \"sabe\", \"tapWord\": \"toque para virar\", \"note_study\": \"Estude primeiro os cartões desconhecidos: faltam {v} neste baralho.\", \"note_emergency\": \"Memorize os cartões de emergência antes de partir, seja qual for seu nível.\", \"f_category\": \"Categoria\", \"f_known\": \"Ids de frases conhecidas\"}, \"es\": {\"badge\": \"Baraja de frases · solo local\", \"title\": \"Tarjetas de Frases de Viaje\", \"subtitle\": \"Frases esenciales en inglés, portugués y español. Toca una tarjeta para girarla.\", \"loading\": \"Barajando la baraja de demostración…\", \"notesTitle\": \"Plan de estudio\", \"formTitle\": \"Arma tu baraja\", \"formHint\": \"Elige una categoría y lista los ids de frases que ya sabes (separados por comas).\", \"analyzeBtn\": \"Armar baraja\", \"reload\": \"Recargar demo\", \"result\": \"Resultado (JSON)\", \"error\": \"No se pudo armar la baraja. Revisa los valores e inténtalo de nuevo.\", \"limits\": \"Límites honestos: nivel de guía de frases, pronunciación aproximada y uso regional variable. Para situaciones médicas o legales usa un intérprete cualificado.\", \"footer\": \"ARA 1887 · funciona solo en 127.0.0.1:18870 · sin cuenta, sin telemetría, sin red externa.\", \"m_cards\": \"Tarjetas en la baraja\", \"m_known\": \"Ya sabes\", \"m_mastery\": \"Dominio\", \"m_next\": \"Estudiar ahora\", \"knownWord\": \"sabes\", \"tapWord\": \"toca para girar\", \"note_study\": \"Estudia primero las tarjetas desconocidas: faltan {v} en esta baraja.\", \"note_emergency\": \"Memoriza las tarjetas de emergencia antes de partir, sea cual sea tu nivel.\", \"f_category\": \"Categoría\", \"f_known\": \"Ids de frases conocidas\"}}";
+const PAGINA_TEMPLATE: &str = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Language Phrase Travel Cards · ARA 1887</title>\n<style>\n*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#0a0e17;color:#e8edf7}\n.wrap{max-width:1080px;margin:0 auto;padding:24px 18px 48px}\nheader{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between}\nh1{font-size:clamp(28px,5vw,44px);margin:6px 0 4px;letter-spacing:-.5px}\n.sub{color:#9fb0cc;max-width:640px;margin:0;line-height:1.5}\n.badge{display:inline-block;padding:5px 12px;border-radius:999px;border:1px solid #38bdf8;color:#38bdf8;font-size:12px;letter-spacing:.08em;text-transform:uppercase}\n.langs{display:flex;gap:6px}.langs button{background:#141b2c;color:#c7d3ea;border:1px solid #26324d;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600}\n.langs button.on{background:#38bdf8;color:#10131c;border-color:#38bdf8}\n.hero{margin:22px 0;padding:20px;border-radius:22px;background:linear-gradient(145deg,#151d31,#0d1322);border:1px solid #24304d;box-shadow:0 18px 40px rgba(0,0,0,.45);overflow:hidden}\n.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:16px 0}\n.card{background:rgba(24,33,54,.72);backdrop-filter:blur(8px);border:1px solid #26324d;border-radius:18px;padding:16px}\n.card .k{color:#93a5c4;font-size:12px;text-transform:uppercase;letter-spacing:.08em}\n.card .v{font-size:34px;font-weight:800;margin-top:4px;color:#fff}\n.card .v em{font-style:normal;color:#38bdf8}\nh2{font-size:20px;margin:26px 0 10px}\nform{display:flex;flex-wrap:wrap;gap:12px;align-items:end}\nlabel{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#aebdd8;flex:1 1 150px}\ninput,select{background:#101828;border:1px solid #2a3854;border-radius:12px;color:#eef3ff;padding:10px 12px;font-size:15px;width:100%}\n.btn{background:#38bdf8;color:#10131c;border:0;border-radius:999px;padding:11px 22px;font-weight:800;cursor:pointer;font-size:15px}\n.btn.ghost{background:transparent;color:#38bdf8;border:1px solid #38bdf8}\nul{margin:6px 0;padding-left:20px;line-height:1.65;color:#cfdaee}\n.mut{color:#93a5c4}.err{color:#fda4af}\nfooter{margin-top:34px;color:#7e8fb0;font-size:13px;line-height:1.6}\npre{background:#0d1424;border:1px solid #22304c;border-radius:14px;padding:14px;overflow:auto;font-size:13px}\n\n.deck{display:flex;flex-wrap:wrap;gap:14px}\n.pcard{flex:1 1 200px;max-width:300px;border-radius:18px;padding:18px;background:linear-gradient(155deg,#18263f,#0f1830);border:1px solid #2c3f63;transform:rotate(-1.2deg);box-shadow:6px 8px 0 rgba(56,189,248,.14);cursor:pointer}\n.pcard:nth-child(even){transform:rotate(1.4deg)}\n.pcard .big{font-size:24px;font-weight:800}.pcard .pron{color:#38bdf8;font-size:13px}\n.pcard .back{display:none;margin-top:10px;color:#c7d3ea;line-height:1.6}.pcard.flip .back{display:block}\n</style>\n</head>\n<body>\n<div class=\"wrap\">\n<header>\n<div>\n<span class=\"badge\" data-i18n=\"badge\"></span>\n<h1 data-i18n=\"title\"></h1>\n<p class=\"sub\" data-i18n=\"subtitle\"></p>\n</div>\n<nav class=\"langs\" aria-label=\"Language\">\n<button data-lang=\"en\">EN</button><button data-lang=\"pt\">PT</button><button data-lang=\"es\">ES</button>\n</nav>\n</header>\n<section class=\"hero\" id=\"hero\"><p class=\"mut\" data-i18n=\"loading\"></p></section>\n<div class=\"grid\" id=\"cards\"></div>\n<h2 data-i18n=\"notesTitle\"></h2>\n<div class=\"card\"><ul id=\"notes\"></ul></div>\n<h2 data-i18n=\"formTitle\"></h2>\n<p class=\"mut\" data-i18n=\"formHint\"></p>\n<form id=\"form\"><label><span data-i18n=\"f_category\"></span><select id=\"in-category\"><option value=\"all\">all</option><option value=\"greetings\">greetings</option><option value=\"food\">food</option><option value=\"transport\">transport</option><option value=\"hotel\">hotel</option><option value=\"shopping\">shopping</option><option value=\"emergency\">emergency</option></select></label><label><span data-i18n=\"f_known\"></span><input id=\"in-known\" type=\"text\" value=\"hello,thank-you,please\"></label><button class=\"btn\" type=\"submit\" data-i18n=\"analyzeBtn\"></button>\n<button class=\"btn ghost\" type=\"button\" id=\"reload\" data-i18n=\"reload\"></button></form>\n<p id=\"msg\" class=\"err\"></p>\n<h2 data-i18n=\"result\"></h2>\n<pre id=\"out\">—</pre>\n<footer><p data-i18n=\"limits\"></p><p data-i18n=\"footer\"></p></footer>\n</div>\n<script id=\"i18n-data\" type=\"application/json\">__I18N__</script>\n<script>\nconst I18N = JSON.parse(document.getElementById('i18n-data').textContent);\nlet lang = localStorage.getItem(\"ara1887-lang\") || \"en\";\nif (!I18N[lang]) lang = \"en\";\nlet data = null;\nconst t = () => I18N[lang];\nconst esc = s => String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));\nfunction applyLang() {\n  document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;\n  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t()[el.dataset.i18n] || el.dataset.i18n; });\n  document.querySelectorAll('.langs button').forEach(b => b.classList.toggle('on', b.dataset.lang === lang));\n  if (data) render(data);\n}\ndocument.querySelectorAll('.langs button').forEach(b => b.addEventListener('click', () => {\n  lang = b.dataset.lang; localStorage.setItem(\"ara1887-lang\", lang); applyLang();\n}));\nfunction card(k, v) { return '<div class=\"card\"><div class=\"k\">' + esc(t()[k] || k) + '</div><div class=\"v\">' + v + '</div></div>'; }\n\nfunction render(d) {\n  const cards = d.cards.slice(0, 12).map(c =>\n    '<div class=\"pcard\" onclick=\"this.classList.toggle(\\'flip\\')\"><div class=\"big\">' + esc(c.en) +\n    '</div><div class=\"pron\">' + esc(c.pron) + ' · ' + esc(c.category) + (c.known ? ' · ✓ ' + esc(t().knownWord) : '') +\n    '</div><div class=\"back\">PT: ' + esc(c.pt) + '<br>ES: ' + esc(c.es) + '</div>' +\n    '<div class=\"mut\">' + esc(t().tapWord) + '</div></div>').join('');\n  document.getElementById('hero').innerHTML = '<div class=\"deck\">' + cards + '</div>';\n  document.getElementById('cards').innerHTML =\n    card('m_cards', d.total) + card('m_known', d.knownCount) +\n    card('m_mastery', '<em>' + d.mastery + '%</em>') + card('m_next', esc(d.next || '—'));\n  document.getElementById('notes').innerHTML = d.notes.map(n =>\n    '<li>' + esc((t()[n.code] || n.code).replace('{v}', n.value)) + '</li>').join('');\n}\nfunction buildPayload() {\n  const known = document.getElementById('in-known').value.split(',').map(s => s.trim()).filter(Boolean);\n  return {category: document.getElementById('in-category').value, known};\n}\n\nasync function loadDemo() {\n  try { const r = await fetch('/api/demo'); data = await r.json(); render(data);\n    document.getElementById('out').textContent = JSON.stringify(data, null, 2);\n  } catch (e) { document.getElementById('msg').textContent = t().error; }\n}\ndocument.getElementById('reload').addEventListener('click', loadDemo);\ndocument.getElementById('form').addEventListener('submit', async ev => {\n  ev.preventDefault();\n  const payload = buildPayload();\n  try {\n    const r = await fetch('/api/deck', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});\n    if (!r.ok) throw new Error(r.status);\n    data = await r.json(); render(data);\n    document.getElementById('out').textContent = JSON.stringify(data, null, 2);\n    document.getElementById('msg').textContent = '';\n  } catch (e) { document.getElementById('msg').textContent = t().error; }\n});\napplyLang(); loadDemo();\n</script>\n</body>\n</html>\n";
+
+pub fn pagina_html() -> String {
+    PAGINA_TEMPLATE.replacen("__I18N__", DICIONARIOS_JSON, 1)
+}
+
+fn respond(stream: &mut std::net::TcpStream, code: u32, ctype: &str, body: &str) {
+    let status = match code { 200 => "200 OK", 400 => "400 Bad Request", _ => "404 Not Found" };
+    let _ = write!(stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len());
+}
+
+fn handle(mut stream: std::net::TcpStream) {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf);
+                if let Some(pos) = text.find("\r\n\r\n") {
+                    let head = &text[..pos];
+                    let want: usize = head.lines()
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse().ok()))
+                        .unwrap_or(0);
+                    if text.len() >= pos + 4 + want { break; }
+                }
+                if buf.len() > 1_000_000 { break; }
+            }
+            Err(_) => return,
+        }
+    }
+    let text = String::from_utf8_lossy(&buf).to_string();
+    let mut parts = text.splitn(2, "\r\n\r\n");
+    let head = parts.next().unwrap_or("");
+    let body = parts.next().unwrap_or("");
+    let mut it = head.split_whitespace();
+    let (method, path) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+    match (method, path) {
+        ("GET", "/") => respond(&mut stream, 200, "text/html; charset=utf-8", &pagina_html()),
+        ("GET", "/api/health") => respond(&mut stream, 200, "application/json",
+            "{\"ok\":true,\"agente\":\"ara1887\",\"porta\":18870}"),
+        ("GET", "/api/demo") => respond(&mut stream, 200, "application/json", &deck_json(&demo_deck())),
+        ("POST", "/api/deck") => match analyze_input(body) {
+            Ok(json) => respond(&mut stream, 200, "application/json", &json),
+            Err(e) => respond(&mut stream, 400, "application/json",
+                &format!("{{\"error\":\"{}\"}}", crate::nucleo::json_escape(&e))),
+        },
+        _ => respond(&mut stream, 404, "application/json", "{\"error\":\"not found\"}"),
+    }
+}
+
+pub fn serve() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:18870")?;
+    println!("ARA 1887 Language Phrase Travel Cards at http://127.0.0.1:18870 (local only)");
+    for stream in listener.incoming() {
+        if let Ok(s) = stream {
+            thread::spawn(move || handle(s));
+        }
+    }
+    Ok(())
+}
