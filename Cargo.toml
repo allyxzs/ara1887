@@ -1,0 +1,18 @@
+[package]
+name = "ara1887"
+version = "1.0.0"
+edition = "2021"
+description = "ARA 1887 Language Phrase Travel Cards - essential travel phrases cards EN PT ES, trilingual EN/PT/ES, no external crates"
+license = "MIT"
+
+[lib]
+name = "ara1887"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ara1887"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+debug = false
